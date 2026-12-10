@@ -130,7 +130,6 @@ pub async fn post_empty(
     Ok(())
 }
 
-#[allow(dead_code)]
 pub async fn post_json(
     client: &reqwest::Client,
     url: &str,

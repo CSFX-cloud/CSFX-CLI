@@ -178,6 +178,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ssh disable", "close ssh access on all nodes"),
     ("ssh status", "show whether ssh access is open"),
     (
+        "ssh approve <request-id>",
+        "approve another admin's ssh certificate",
+    ),
+    (
         "export config|full [--target <name>] [--wait]",
         "export the configuration or everything",
     ),
@@ -416,6 +420,7 @@ fn print_help() {
                 "ssh enable [--hours <n> | --unlimited]",
                 "ssh disable",
                 "ssh status",
+                "ssh approve <request-id>",
             ],
         ),
         ("Shell", &["clear", "help", "exit"]),
@@ -936,6 +941,7 @@ async fn dispatch(parts: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
             crate::ssh::run(SshCommands::Connect {
                 node: node.to_string(),
                 port: 22,
+                identity: None,
             })
             .await?
         }
@@ -962,10 +968,12 @@ async fn dispatch(parts: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
         }
         ["ssh", "disable"] => crate::ssh::run(SshCommands::Disable).await?,
         ["ssh", "status"] => crate::ssh::run(SshCommands::Status).await?,
+        ["ssh", "approve", id] => crate::ssh::run(SshCommands::Approve { id: id.parse()? }).await?,
         ["ssh", "connect", node, "--port", port] => {
             crate::ssh::run(SshCommands::Connect {
                 node: node.to_string(),
                 port: port.parse().unwrap_or(22),
+                identity: None,
             })
             .await?
         }

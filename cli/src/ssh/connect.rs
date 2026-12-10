@@ -1,17 +1,17 @@
 use crate::display;
 use crate::http::{auth, base_url, get_json};
-use crate::ssh::access;
-use chrono::{Duration, Utc};
+use crate::ssh::{access, certificate};
 use serde::Deserialize;
-use serde_json::json;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
 struct AgentInfo {
+    id: Uuid,
     name: String,
     hostname: String,
     ip_address: Option<String>,
@@ -20,19 +20,24 @@ struct AgentInfo {
 }
 
 struct Target {
+    agent_id: Uuid,
     address: String,
     host_key: String,
 }
 
-#[derive(Deserialize)]
-struct SshKeyRecord {
-    id: String,
+struct Identity {
+    private_key: PathBuf,
+    public_key: String,
 }
 
 const SSH_LOGIN_USER: &str = "csfx";
 const DEFAULT_SSH_PORT: u16 = 22;
 
-pub async fn run(node: String, port: u16) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run(
+    node: String,
+    port: u16,
+    identity: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (client, server, token) = auth()?;
     let base = base_url(&server);
 
@@ -41,66 +46,103 @@ pub async fn run(node: String, port: u16) -> Result<(), Box<dyn std::error::Erro
     }
 
     let target = resolve_node(&client, &base, &token, &node).await?;
-    let target_ip = target.address.as_str();
-    let username = SSH_LOGIN_USER;
-
     let tempdir = TempDir::new()?;
     let known_hosts_path = tempdir.path().join("known_hosts");
-    let known_hosts = known_hosts_line(&target.address, port, &target.host_key)?;
-    std::fs::write(&known_hosts_path, known_hosts)?;
-    let private_key_path = tempdir.path().join("id_ed25519");
-    let public_key_path = tempdir.path().join("id_ed25519.pub");
+    std::fs::write(
+        &known_hosts_path,
+        known_hosts_line(&target.address, port, &target.host_key)?,
+    )?;
+    let identity = match identity {
+        Some(private_key) => existing_identity(private_key)?,
+        None => session_identity(tempdir.path())?,
+    };
 
-    let private_key = PrivateKey::random(&mut rand::rngs::OsRng, Algorithm::Ed25519)?;
-    let public_key = private_key.public_key();
-
-    private_key.write_openssh_file(&private_key_path, LineEnding::LF)?;
-    std::fs::set_permissions(&private_key_path, std::fs::Permissions::from_mode(0o600))?;
-
-    let pubkey_str = public_key.to_openssh()?;
-    std::fs::write(&public_key_path, &pubkey_str)?;
-
-    let expires_at = Utc::now() + Duration::minutes(5);
-    let key_id = register_key(&client, &base, &token, &pubkey_str, expires_at).await?;
+    let signed = certificate::obtain(
+        &client,
+        &base,
+        &token,
+        target.agent_id,
+        &identity.public_key,
+    )
+    .await?;
+    let certificate_path = tempdir.path().join("id-cert.pub");
+    std::fs::write(&certificate_path, format!("{}\n", signed.trim()))?;
 
     display::success(&format!(
         "connecting to {} ({}@{}:{})",
-        node, username, target_ip, port
+        node, SSH_LOGIN_USER, target.address, port
     ));
-
-    let ssh_status = Command::new("ssh")
-        .arg("-i")
-        .arg(&private_key_path)
-        .arg("-p")
-        .arg(port.to_string())
-        .arg("-o")
-        .arg("StrictHostKeyChecking=yes")
-        .arg("-o")
-        .arg(format!("UserKnownHostsFile={}", known_hosts_path.display()))
-        .arg("-o")
-        .arg("GlobalKnownHostsFile=/dev/null")
-        .arg("-o")
-        .arg("HostKeyAlgorithms=ssh-ed25519")
-        .arg("-o")
-        .arg("LogLevel=ERROR")
-        .arg(format!("{}@{}", username, target_ip))
-        .status();
-
-    delete_key(&client, &base, &token, &key_id).await;
-
+    let ssh_status = ssh_command(
+        &target,
+        port,
+        &identity,
+        &certificate_path,
+        &known_hosts_path,
+    )
+    .status();
     match ssh_status {
         Ok(status) if !status.success() => {
             if let Some(code) = status.code() {
                 display::error(&format!("ssh exited with code {}", code));
             }
         }
-        Err(e) => {
-            display::error(&format!("failed to launch ssh: {}", e));
-        }
+        Err(e) => display::error(&format!("failed to launch ssh: {}", e)),
         _ => {}
     }
-
     Ok(())
+}
+
+fn existing_identity(private_key: PathBuf) -> Result<Identity, Box<dyn std::error::Error>> {
+    let mut public_path = private_key.clone().into_os_string();
+    public_path.push(".pub");
+    let public_key = std::fs::read_to_string(&public_path).map_err(|e| {
+        format!(
+            "cannot read {}: {}",
+            PathBuf::from(&public_path).display(),
+            e
+        )
+    })?;
+    Ok(Identity {
+        private_key,
+        public_key: public_key.trim().to_string(),
+    })
+}
+
+fn session_identity(directory: &Path) -> Result<Identity, Box<dyn std::error::Error>> {
+    let private_key_path = directory.join("id_ed25519");
+    let private_key = PrivateKey::random(&mut rand::rngs::OsRng, Algorithm::Ed25519)?;
+    private_key.write_openssh_file(&private_key_path, LineEnding::LF)?;
+    std::fs::set_permissions(&private_key_path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(Identity {
+        private_key: private_key_path,
+        public_key: private_key.public_key().to_openssh()?,
+    })
+}
+
+fn ssh_command(
+    target: &Target,
+    port: u16,
+    identity: &Identity,
+    certificate_path: &Path,
+    known_hosts_path: &Path,
+) -> Command {
+    let mut command = Command::new("ssh");
+    command
+        .arg("-i")
+        .arg(&identity.private_key)
+        .arg("-p")
+        .arg(port.to_string())
+        .args(["-o", "IdentitiesOnly=yes"])
+        .arg("-o")
+        .arg(format!("CertificateFile={}", certificate_path.display()))
+        .args(["-o", "StrictHostKeyChecking=yes"])
+        .arg("-o")
+        .arg(format!("UserKnownHostsFile={}", known_hosts_path.display()))
+        .args(["-o", "GlobalKnownHostsFile=/dev/null"])
+        .args(["-o", "HostKeyAlgorithms=ssh-ed25519"])
+        .args(["-o", "LogLevel=ERROR"])
+        .arg(format!("{}@{}", SSH_LOGIN_USER, target.address));
+    command
 }
 
 async fn resolve_node(
@@ -144,7 +186,11 @@ async fn resolve_node(
         .ip_address
         .filter(|ip| !ip.is_empty())
         .unwrap_or_else(|| agent.hostname.clone());
-    Ok(Target { address, host_key })
+    Ok(Target {
+        agent_id: agent.id,
+        address,
+        host_key,
+    })
 }
 
 fn known_hosts_line(
@@ -165,47 +211,6 @@ fn known_hosts_line(
         format!("[{}]:{}", host, port)
     };
     Ok(format!("{} {} {}\n", pattern, key_type, body))
-}
-
-async fn register_key(
-    client: &reqwest::Client,
-    base: &str,
-    token: &str,
-    public_key: &str,
-    expires_at: chrono::DateTime<Utc>,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let url = format!("{}/ssh-keys", base);
-    let body = json!({
-        "name": format!("csfx-ssh-session-{}", Utc::now().timestamp()),
-        "public_key": public_key,
-        "expires_at": expires_at.to_rfc3339(),
-    });
-
-    let resp = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {}", token))
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
-        .await?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format!("failed to register ssh key: {} {}", status, text).into());
-    }
-
-    let record: SshKeyRecord = resp.json().await?;
-    Ok(record.id)
-}
-
-async fn delete_key(client: &reqwest::Client, base: &str, token: &str, key_id: &str) {
-    let url = format!("{}/ssh-keys/{}", base, key_id);
-    let _ = client
-        .delete(&url)
-        .header("Authorization", format!("Bearer {}", token))
-        .send()
-        .await;
 }
 
 #[cfg(test)]
