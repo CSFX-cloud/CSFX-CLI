@@ -12,8 +12,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(3);
 #[derive(Deserialize)]
 struct CertificateRequest {
     id: Uuid,
+    requester_id: Uuid,
     status: String,
     principal: String,
+    public_key: String,
     certificate: Option<String>,
 }
 
@@ -42,7 +44,7 @@ pub async fn obtain(
         serde_json::from_value(post_json(client, &url, token, &body).await?)?;
     if request.status == "pending" {
         display::info(&format!(
-            "waiting for a second admin to approve, they run: csfx ssh approve {}",
+            "waiting up to 10 minutes for a second admin to approve (Ctrl-C to cancel), they run: csfx ssh approve {}",
             request.id
         ));
     }
@@ -58,7 +60,12 @@ pub async fn obtain(
 
 pub async fn approve(id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
     let (client, server, token) = auth()?;
-    let url = format!("{}/ssh/certificates/{}/approve", base_url(&server), id);
+    let base = base_url(&server);
+    let pending = fetch(&client, &base, &token, id).await?;
+    display::kv("Requester", &pending.requester_id.to_string());
+    display::kv("Principal", &pending.principal);
+    display::kv("Public key", &pending.public_key);
+    let url = format!("{}/ssh/certificates/{}/approve", base, id);
     let request: CertificateRequest =
         serde_json::from_value(post_json(&client, &url, &token, &json!({})).await?)?;
     display::success(&format!(
