@@ -1,7 +1,11 @@
 pub mod access;
+pub mod certificate;
 pub mod connect;
 
+use std::path::PathBuf;
+
 use clap::Subcommand;
+use uuid::Uuid;
 
 #[derive(Subcommand)]
 pub enum SshCommands {
@@ -11,6 +15,17 @@ pub enum SshCommands {
         node: String,
         #[arg(long, short, help = "SSH port", default_value = "22")]
         port: u16,
+        #[arg(
+            long,
+            short,
+            help = "Private key to certify, e.g. a FIDO key (default: a fresh key for this session)"
+        )]
+        identity: Option<PathBuf>,
+    },
+    #[command(about = "Approve another admin's pending SSH certificate request")]
+    Approve {
+        #[arg(help = "Certificate request id")]
+        id: Uuid,
     },
     #[command(about = "Allow SSH access to all cluster nodes")]
     Enable {
@@ -31,7 +46,12 @@ pub enum SshCommands {
 
 pub async fn run(cmd: SshCommands) -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
-        SshCommands::Connect { node, port } => connect::run(node, port).await,
+        SshCommands::Connect {
+            node,
+            port,
+            identity,
+        } => connect::run(node, port, identity).await,
+        SshCommands::Approve { id } => certificate::approve(id).await,
         SshCommands::Enable { hours, unlimited } => access::enable(hours, unlimited).await,
         SshCommands::Disable => access::disable().await,
         SshCommands::Status => access::status().await,
