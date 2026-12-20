@@ -19,7 +19,16 @@ pub async fn create(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (client, server, token) = auth()?;
     let url = format!("{}/exports", base_url(&server));
-    let body = json!({ "scope": { "kind": kind, "id": id }, "target": options.target });
+    let backup_kind = if options.incremental {
+        "incremental"
+    } else {
+        "full"
+    };
+    let body = json!({
+        "scope": { "kind": kind, "id": id },
+        "kind": backup_kind,
+        "target": options.target
+    });
     let created = post_json(&client, &url, &token, &body).await?;
     let export_id = created["id"]
         .as_str()
@@ -63,11 +72,12 @@ pub async fn list() -> Result<(), Box<dyn std::error::Error>> {
         display::info("no exports found, create one with: csfx export config");
         return Ok(());
     }
-    let mut table = Table::new(vec!["ID", "SCOPE", "STATUS", "CREATED"]);
+    let mut table = Table::new(vec!["ID", "SCOPE", "TYPE", "STATUS", "CREATED"]);
     for row in rows {
         table.add_row(vec![
             text(row, "id").to_string(),
             text(row, "scope_kind").to_string(),
+            text(row, "kind").to_string(),
             text(row, "status").to_string(),
             text(row, "created_at").to_string(),
         ]);
@@ -83,6 +93,7 @@ pub async fn get(id: &str) -> Result<(), Box<dyn std::error::Error>> {
     display::section("Export");
     kv("ID", text(&export, "id"));
     kv("Scope", text(&export, "scope_kind"));
+    kv("Type", text(&export, "kind"));
     kv("Status", text(&export, "status"));
     kv("Created", text(&export, "created_at"));
     kv("Finished", text(&export, "finished_at"));
@@ -90,12 +101,19 @@ pub async fn get(id: &str) -> Result<(), Box<dyn std::error::Error>> {
     if manifest.is_object() {
         kv("Version", text(manifest, "csfx_version"));
         kv("Consistency", text(manifest, "consistency"));
+        if manifest["parent_export_id"].is_string() {
+            kv("Base export", text(manifest, "parent_export_id"));
+        }
         kv("Encrypted", &manifest["encryption"].is_object().to_string());
         for artifact in manifest["artifacts"].as_array().into_iter().flatten() {
             let size = artifact["bytes"].as_u64().unwrap_or(0);
+            let origin = match artifact["base_export"].as_str() {
+                Some(base) => format!(", unchanged, stored in {base}"),
+                None => String::new(),
+            };
             kv(
                 "Artifact",
-                &format!("{} ({size} bytes)", text(artifact, "name")),
+                &format!("{} ({size} bytes{origin})", text(artifact, "name")),
             );
         }
     }
