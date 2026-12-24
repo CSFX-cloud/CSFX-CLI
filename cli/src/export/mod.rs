@@ -9,6 +9,11 @@ pub struct RunOptions {
     target: Option<String>,
     #[arg(long, help = "Wait until the export has finished")]
     wait: bool,
+    #[arg(
+        long,
+        help = "Store only what changed since the last export of the same scope and target"
+    )]
+    incremental: bool,
 }
 
 #[derive(Subcommand)]
