@@ -5,6 +5,7 @@ mod display;
 mod dns;
 mod events;
 mod export;
+mod functions;
 mod gateway;
 mod groups;
 mod http;
@@ -91,6 +92,8 @@ enum Commands {
         about = "Export and restore platform configuration and tenant data"
     )]
     Export(export::ExportCommands),
+    #[command(subcommand, about = "Run code on demand in serverless functions")]
+    Functions(functions::FunctionCommands),
     #[command(subcommand, about = "List resource groups")]
     Rg(groups::GroupCommands),
 }
@@ -126,6 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Commands::Vault(cmd)) => vault::run(cmd).await?,
         Some(Commands::Connect(cmd)) => connect::run(cmd).await?,
         Some(Commands::Export(cmd)) => export::run(cmd).await?,
+        Some(Commands::Functions(cmd)) => functions::run(cmd).await?,
         Some(Commands::Rg(cmd)) => groups::run(cmd).await?,
     }
 

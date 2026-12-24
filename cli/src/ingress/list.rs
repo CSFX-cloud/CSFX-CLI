@@ -6,10 +6,21 @@ use serde::Deserialize;
 struct Route {
     id: String,
     hostname: String,
-    workload_id: String,
+    workload_id: Option<String>,
+    function_id: Option<String>,
     gateway_id: Option<String>,
     container_port: u16,
     tls: bool,
+}
+
+impl Route {
+    fn target(&self) -> String {
+        match (&self.workload_id, &self.function_id) {
+            (Some(workload), _) => workload.clone(),
+            (None, Some(function)) => format!("function {}", function),
+            (None, None) => "-".to_string(),
+        }
+    }
 }
 
 pub async fn run(resource_group: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -33,7 +44,7 @@ pub async fn run(resource_group: &str) -> Result<(), Box<dyn std::error::Error>>
         return Ok(());
     }
 
-    let mut table = Table::new(vec!["ID", "HOSTNAME", "GATEWAY", "WORKLOAD", "PORT", "TLS"]);
+    let mut table = Table::new(vec!["ID", "HOSTNAME", "GATEWAY", "TARGET", "PORT", "TLS"]);
     for route in &routes {
         table.add_row(vec![
             route.id.clone(),
@@ -42,8 +53,11 @@ pub async fn run(resource_group: &str) -> Result<(), Box<dyn std::error::Error>>
                 .gateway_id
                 .clone()
                 .unwrap_or_else(|| "none".to_string()),
-            route.workload_id.clone(),
-            route.container_port.to_string(),
+            route.target(),
+            route
+                .workload_id
+                .as_ref()
+                .map_or_else(|| "-".to_string(), |_| route.container_port.to_string()),
             if route.tls { "yes" } else { "no" }.to_string(),
         ]);
     }

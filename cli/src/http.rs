@@ -182,3 +182,40 @@ pub async fn request_json(
     }
     Ok(serde_json::from_str(&text)?)
 }
+
+pub async fn resolve_id(
+    client: &reqwest::Client,
+    list_url: &str,
+    token: &str,
+    kind: &str,
+    name: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if uuid::Uuid::parse_str(name).is_ok() {
+        return Ok(name.to_string());
+    }
+    let listed = get_json(client, list_url, token).await?;
+    find_id(&listed, name).ok_or_else(|| format!("{} not found: {}", kind, name).into())
+}
+
+pub fn find_id(listed: &Value, name: &str) -> Option<String> {
+    listed
+        .as_array()?
+        .iter()
+        .find(|entry| entry["name"] == name)
+        .and_then(|entry| entry["id"].as_str())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn finds_an_id_by_name() {
+        let listed = json!([{"id": "a", "name": "one"}, {"id": "b", "name": "two"}]);
+        assert_eq!(find_id(&listed, "two"), Some("b".to_string()));
+        assert_eq!(find_id(&listed, "missing"), None);
+        assert_eq!(find_id(&json!({}), "one"), None);
+    }
+}
