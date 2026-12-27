@@ -148,7 +148,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "vault grants remove <resource-group> <vault> <id>",
         "revoke access",
     ),
-    ("ssh connect <node>", "open ssh session to a cluster node"),
+    ("ssh connect <node> [--sudo-key <path>]", "open ssh session to a cluster node"),
     (
         "ssh enable [--hours <n> | --unlimited]",
         "allow ssh access on all nodes",
@@ -156,8 +156,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("ssh disable", "close ssh access on all nodes"),
     ("ssh status", "show whether ssh access is open"),
     (
-        "ssh approve <request-id>",
-        "approve another admin's ssh certificate",
+        "ssh approve <request-id> --fingerprint <sha256> [--key <path>]",
+        "approve an ssh certificate with a hardware key",
     ),
     (
         "export config|full [--target <name>] [--wait]",
@@ -346,11 +346,11 @@ pub fn print_help() {
         (
             "SSH",
             &[
-                "ssh connect <node>",
+                "ssh connect <node> [--sudo-key <path>]",
                 "ssh enable [--hours <n> | --unlimited]",
                 "ssh disable",
                 "ssh status",
-                "ssh approve <request-id>",
+                "ssh approve <request-id> --fingerprint <sha256> [--key <path>]",
             ],
         ),
         ("Shell", &["clear", "help", "exit"]),

@@ -520,6 +520,16 @@ pub async fn dispatch(parts: &[&str]) -> Result<(), Box<dyn std::error::Error>> 
                 node: node.to_string(),
                 port: 22,
                 identity: None,
+                sudo_key: None,
+            })
+            .await?
+        }
+        ["ssh", "connect", node, "--sudo-key", key] => {
+            crate::ssh::run(SshCommands::Connect {
+                node: node.to_string(),
+                port: 22,
+                identity: None,
+                sudo_key: Some(key.into()),
             })
             .await?
         }
@@ -546,12 +556,20 @@ pub async fn dispatch(parts: &[&str]) -> Result<(), Box<dyn std::error::Error>> 
         }
         ["ssh", "disable"] => crate::ssh::run(SshCommands::Disable).await?,
         ["ssh", "status"] => crate::ssh::run(SshCommands::Status).await?,
-        ["ssh", "approve", id] => crate::ssh::run(SshCommands::Approve { id: id.parse()? }).await?,
+        ["ssh", "approve", id, "--fingerprint", fingerprint, options @ ..] => {
+            crate::ssh::run(SshCommands::Approve {
+                id: id.parse()?,
+                fingerprint: fingerprint.to_string(),
+                key: parse_flag(options, "--key").map(Into::into),
+            })
+            .await?
+        }
         ["ssh", "connect", node, "--port", port] => {
             crate::ssh::run(SshCommands::Connect {
                 node: node.to_string(),
                 port: port.parse().unwrap_or(22),
                 identity: None,
+                sudo_key: None,
             })
             .await?
         }
