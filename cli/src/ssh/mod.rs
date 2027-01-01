@@ -1,6 +1,7 @@
 pub mod access;
 pub mod certificate;
 pub mod connect;
+mod sudo_agent;
 
 use std::path::PathBuf;
 
@@ -21,11 +22,28 @@ pub enum SshCommands {
             help = "Private key to certify, e.g. a FIDO key (default: a fresh key for this session)"
         )]
         identity: Option<PathBuf>,
+        #[arg(
+            long,
+            help = "Hardware key registered for sudo on the nodes, forwarded alone for this session"
+        )]
+        sudo_key: Option<PathBuf>,
     },
-    #[command(about = "Approve another admin's pending SSH certificate request")]
+    #[command(about = "Approve a pending SSH certificate request with a registered hardware key")]
     Approve {
         #[arg(help = "Certificate request id")]
         id: Uuid,
+        #[arg(
+            long,
+            short,
+            help = "Key fingerprint, received from the requester and not from the server"
+        )]
+        fingerprint: String,
+        #[arg(
+            long,
+            short,
+            help = "Hardware key registered as ssh approver (default: ~/.ssh/id_ed25519_sk)"
+        )]
+        key: Option<PathBuf>,
     },
     #[command(about = "Allow SSH access to all cluster nodes")]
     Enable {
@@ -50,8 +68,13 @@ pub async fn run(cmd: SshCommands) -> Result<(), Box<dyn std::error::Error>> {
             node,
             port,
             identity,
-        } => connect::run(node, port, identity).await,
-        SshCommands::Approve { id } => certificate::approve(id).await,
+            sudo_key,
+        } => connect::run(node, port, identity, sudo_key).await,
+        SshCommands::Approve {
+            id,
+            fingerprint,
+            key,
+        } => certificate::approve(id, &fingerprint, key).await,
         SshCommands::Enable { hours, unlimited } => access::enable(hours, unlimited).await,
         SshCommands::Disable => access::disable().await,
         SshCommands::Status => access::status().await,

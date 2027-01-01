@@ -1,6 +1,6 @@
 use crate::display;
 use crate::http::{auth, base_url, get_json};
-use crate::ssh::{access, certificate};
+use crate::ssh::{access, certificate, sudo_agent::SudoAgent};
 use serde::Deserialize;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use std::os::unix::fs::PermissionsExt;
@@ -37,6 +37,7 @@ pub async fn run(
     node: String,
     port: u16,
     identity: Option<PathBuf>,
+    sudo_key: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (client, server, token) = auth()?;
     let base = base_url(&server);
@@ -68,6 +69,10 @@ pub async fn run(
     let certificate_path = tempdir.path().join("id-cert.pub");
     std::fs::write(&certificate_path, format!("{}\n", signed.trim()))?;
 
+    let sudo_agent = sudo_key
+        .map(|key| SudoAgent::start(tempdir.path(), &key))
+        .transpose()?;
+
     display::success(&format!(
         "connecting to {} ({}@{}:{})",
         node, SSH_LOGIN_USER, target.address, port
@@ -78,6 +83,7 @@ pub async fn run(
         &identity,
         &certificate_path,
         &known_hosts_path,
+        sudo_agent.as_ref(),
     )
     .status();
     match ssh_status {
@@ -125,6 +131,7 @@ fn ssh_command(
     identity: &Identity,
     certificate_path: &Path,
     known_hosts_path: &Path,
+    sudo_agent: Option<&SudoAgent>,
 ) -> Command {
     let mut command = Command::new("ssh");
     command
@@ -140,8 +147,13 @@ fn ssh_command(
         .arg(format!("UserKnownHostsFile={}", known_hosts_path.display()))
         .args(["-o", "GlobalKnownHostsFile=/dev/null"])
         .args(["-o", "HostKeyAlgorithms=ssh-ed25519"])
-        .args(["-o", "LogLevel=ERROR"])
-        .arg(format!("{}@{}", SSH_LOGIN_USER, target.address));
+        .args(["-o", "LogLevel=ERROR"]);
+    if let Some(agent) = sudo_agent {
+        command
+            .args(["-o", "ForwardAgent=yes"])
+            .env("SSH_AUTH_SOCK", &agent.socket);
+    }
+    command.arg(format!("{}@{}", SSH_LOGIN_USER, target.address));
     command
 }
 
