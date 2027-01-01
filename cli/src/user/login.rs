@@ -1,10 +1,6 @@
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use dialoguer::{Input, Password};
 use reqwest::StatusCode;
-use rsa::pkcs1::DecodeRsaPublicKey;
-use rsa::{Oaep, RsaPublicKey};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 
 use crate::config::{load_config, save_config, Config};
 use crate::display;
@@ -12,7 +8,7 @@ use crate::display;
 #[derive(Serialize, Deserialize)]
 struct LoginRequest {
     username: String,
-    encrypted_password: String,
+    password: String,
     two_factor_code: Option<String>,
 }
 
@@ -26,11 +22,6 @@ struct LoginResponse {
 }
 
 #[derive(Serialize, Deserialize)]
-struct PublicKeyResponse {
-    public_key: String,
-}
-
-#[derive(Serialize, Deserialize)]
 struct ChangePasswordRequest {
     old_password: String,
     new_password: String,
@@ -39,39 +30,6 @@ struct ChangePasswordRequest {
 #[derive(Deserialize)]
 struct ChangePasswordResponse {
     token: String,
-}
-
-pub(crate) async fn get_public_key(
-    server: &str,
-) -> Result<RsaPublicKey, Box<dyn std::error::Error>> {
-    let client = crate::http::build_client()?;
-    let url = format!("{}/api/public-key", server.trim_end_matches('/'));
-
-    let response = client
-        .get(&url)
-        .header("accept", "application/json")
-        .send()
-        .await?;
-
-    if !response.status().is_success() {
-        return Err(format!("failed to fetch public key: {}", response.status()).into());
-    }
-
-    let text = response.text().await?;
-    let key_response: PublicKeyResponse = serde_json::from_str(&text)?;
-    let public_key = RsaPublicKey::from_pkcs1_pem(&key_response.public_key)?;
-
-    Ok(public_key)
-}
-
-pub(crate) fn encrypt_password(
-    password: &str,
-    public_key: &RsaPublicKey,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let mut rng = rand::thread_rng();
-    let padding = Oaep::new::<Sha256>();
-    let encrypted = public_key.encrypt(&mut rng, padding, password.as_bytes())?;
-    Ok(BASE64.encode(&encrypted))
 }
 
 fn prompt_new_password() -> Result<String, Box<dyn std::error::Error>> {
@@ -90,13 +48,10 @@ fn prompt_new_password() -> Result<String, Box<dyn std::error::Error>> {
 async fn change_password(
     server: &str,
     token: &str,
-    public_key: &RsaPublicKey,
-    old_password_plain: &str,
+    old_password: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
     display::warn("password change required");
     let new_password = prompt_new_password()?;
-    let encrypted_old = encrypt_password(old_password_plain, public_key)?;
-    let encrypted_new = encrypt_password(&new_password, public_key)?;
 
     let client = crate::http::build_client()?;
     let url = format!("{}/api/change-password", server.trim_end_matches('/'));
@@ -107,8 +62,8 @@ async fn change_password(
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {}", token))
         .json(&ChangePasswordRequest {
-            old_password: encrypted_old,
-            new_password: encrypted_new,
+            old_password: old_password.to_string(),
+            new_password,
         })
         .send()
         .await?;
@@ -144,14 +99,8 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
         ca_pem: None,
     });
 
-    let pb = display::spinner("connecting to server...");
-    let public_key = get_public_key(&server).await;
-    pb.finish_and_clear();
-    let public_key = public_key?;
-
     let username: String = Input::new().with_prompt("username").interact_text()?;
     let password = Password::new().with_prompt("password").interact()?;
-    let encrypted_password = encrypt_password(&password, &public_key)?;
 
     let pb = display::spinner("authenticating...");
 
@@ -164,7 +113,7 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
         .header("Content-Type", "application/json")
         .json(&LoginRequest {
             username: username.clone(),
-            encrypted_password: encrypted_password.clone(),
+            password: password.clone(),
             two_factor_code: None,
         })
         .send()
@@ -187,7 +136,7 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
                 .header("Content-Type", "application/json")
                 .json(&LoginRequest {
                     username: username.clone(),
-                    encrypted_password: encrypted_password.clone(),
+                    password: password.clone(),
                     two_factor_code: Some(code),
                 })
                 .send()
@@ -223,9 +172,7 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
         );
 
         if login_response.force_password_change {
-            config.token = Some(
-                change_password(&server, &login_response.token, &public_key, &password).await?,
-            );
+            config.token = Some(change_password(&server, &login_response.token, &password).await?);
             save_config(&config)?;
         }
     } else {

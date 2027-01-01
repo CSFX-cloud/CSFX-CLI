@@ -56,7 +56,7 @@ Config is stored at `~/.csfx/config.json`:
 
 ```json
 {
-  "server": "http://localhost:8000",
+  "server": "https://localhost:8000",
   "token": "<jwt>"
 }
 ```
