@@ -1,4 +1,4 @@
-use super::RunOptions;
+use super::{RestoreOptions, RunOptions};
 use crate::display::{self, kv, Table};
 use crate::http::{auth, base_url, get_json, post_json, request_json};
 use dialoguer::{Confirm, Password};
@@ -134,18 +134,27 @@ fn confirmed(skip: bool) -> Result<bool, Box<dyn std::error::Error>> {
         .interact()?)
 }
 
-pub async fn restore(
-    id: &str,
-    target: Option<String>,
-    agent: Option<String>,
-    prompt_passphrase: bool,
-    yes: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if !confirmed(yes)? {
+async fn expected_scope(
+    client: &Client,
+    export_url: &str,
+    token: &str,
+    options: &RestoreOptions,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    if let Some(kind) = &options.scope {
+        return Ok(json!({ "kind": kind, "id": options.scope_id }));
+    }
+    let export = get_json(client, export_url, token).await.map_err(|error| {
+        format!("{error}, pass --scope to restore an export this installation does not list")
+    })?;
+    Ok(json!({ "kind": export["scope_kind"], "id": export["scope_id"] }))
+}
+
+pub async fn restore(id: &str, options: RestoreOptions) -> Result<(), Box<dyn std::error::Error>> {
+    if !confirmed(options.yes)? {
         display::info("restore cancelled");
         return Ok(());
     }
-    let passphrase = if prompt_passphrase {
+    let passphrase = if options.prompt_passphrase {
         Some(
             Password::new()
                 .with_prompt("export passphrase")
@@ -155,8 +164,16 @@ pub async fn restore(
         None
     };
     let (client, server, token) = auth()?;
-    let url = format!("{}/exports/{}/restore", base_url(&server), id);
-    let body = json!({ "target": target, "agent_id": agent, "passphrase": passphrase });
+    let url = format!("{}/exports/{}", base_url(&server), id);
+    let scope = expected_scope(&client, &url, &token, &options).await?;
+    let body = json!({
+        "scope": scope,
+        "target": options.target,
+        "agent_id": options.agent,
+        "passphrase": passphrase,
+        "allow_unverified": options.allow_unverified
+    });
+    let url = format!("{url}/restore");
     let outcome = request_json(&client, Method::POST, &url, &token, Some(&body)).await?;
     display::success("restore completed");
     if outcome.as_object().is_some_and(|fields| !fields.is_empty()) {
@@ -171,16 +188,17 @@ pub async fn download(
     output: &str,
     target: Option<String>,
     prompt_passphrase: bool,
+    allow_unverified: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (client, server, token) = auth()?;
     let mut url = format!(
-        "{}/exports/{}/artifacts/{}",
+        "{}/exports/{}/artifacts/{}?allow_unverified={allow_unverified}",
         base_url(&server),
         id,
         artifact
     );
     if let Some(target) = target {
-        url.push_str(&format!("?target={target}"));
+        url.push_str(&format!("&target={target}"));
     }
     let mut request = client.get(&url).bearer_auth(&token);
     if prompt_passphrase {
