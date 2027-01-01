@@ -24,7 +24,7 @@ pub fn build_client() -> Result<reqwest::Client, Box<dyn std::error::Error>> {
         crate::display::warn("TLS verification disabled by --insecure");
         return Ok(unverified_client());
     }
-    let builder = reqwest::Client::builder();
+    let builder = reqwest::Client::builder().https_only(true);
     let builder = match load_config().and_then(|config| config.ca_pem) {
         Some(pem) => builder.tls_certs_only([reqwest::Certificate::from_pem(pem.as_bytes())?]),
         None => builder,
@@ -217,5 +217,16 @@ mod tests {
         assert_eq!(find_id(&listed, "two"), Some("b".to_string()));
         assert_eq!(find_id(&listed, "missing"), None);
         assert_eq!(find_id(&json!({}), "one"), None);
+    }
+
+    #[tokio::test]
+    async fn verified_client_refuses_plain_http() {
+        let error = build_client()
+            .unwrap()
+            .get("http://127.0.0.1:1")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_builder(), "{error:?}");
     }
 }

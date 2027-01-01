@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{load_config, save_config, Config};
 use crate::display;
-use crate::user::login::{encrypt_password, get_public_key};
 
 const MIN_PASSWORD_LENGTH: usize = 12;
 const MIN_PIN_LENGTH: usize = 8;
@@ -19,8 +18,8 @@ struct SetupRequest {
     setup_code: String,
     organization_name: String,
     admin_email: String,
-    encrypted_password: String,
-    encrypted_console_pin: String,
+    password: String,
+    console_pin: String,
 }
 
 #[derive(Deserialize)]
@@ -114,13 +113,12 @@ pub async fn setup(server: Option<String>) -> Result<(), Box<dyn std::error::Err
     let password = prompt_secret("admin password (min 12 characters)", MIN_PASSWORD_LENGTH)?;
     let console_pin = prompt_secret("console PIN (min 8 characters)", MIN_PIN_LENGTH)?;
 
-    let public_key = get_public_key(&server).await?;
     let request = SetupRequest {
         setup_code,
         organization_name,
         admin_email,
-        encrypted_password: encrypt_password(&password, &public_key)?,
-        encrypted_console_pin: encrypt_password(&console_pin, &public_key)?,
+        password,
+        console_pin,
     };
 
     let pb = display::spinner("initializing cluster...");
