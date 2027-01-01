@@ -4,7 +4,6 @@ use reqwest::Client;
 pub struct VaultApi {
     pub client: Client,
     pub token: String,
-    server: String,
     root: String,
 }
 
@@ -15,12 +14,7 @@ impl VaultApi {
             client,
             token,
             root: base_url(&server),
-            server,
         })
-    }
-
-    pub fn server(&self) -> &str {
-        &self.server
     }
 
     pub fn groups_url(&self, resource_group: &str) -> String {

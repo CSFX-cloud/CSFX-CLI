@@ -1,11 +1,10 @@
 use super::api::VaultApi;
 use crate::display::{self, kv, Table};
 use crate::http::{get_json, request_json};
-use crate::user::login::{encrypt_password, get_public_key};
 use dialoguer::{Input, Password};
 use reqwest::Method;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 #[derive(Deserialize)]
 struct Secret {
@@ -134,19 +133,6 @@ pub async fn restore(
     Ok(())
 }
 
-async fn proof(server_root: &str) -> Result<Value, Box<dyn std::error::Error>> {
-    let code: String = Input::new()
-        .with_prompt("authenticator code, empty to use your password")
-        .allow_empty(true)
-        .interact_text()?;
-    if !code.trim().is_empty() {
-        return Ok(json!({ "code": code.trim() }));
-    }
-    let password = Password::new().with_prompt("password").interact()?;
-    let key = get_public_key(server_root).await?;
-    Ok(json!({ "password": encrypt_password(&password, &key)? }))
-}
-
 pub async fn reveal(
     resource_group: &str,
     vault: &str,
@@ -156,8 +142,10 @@ pub async fn reveal(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let api = VaultApi::connect()?;
     let id = api.resolve(resource_group, vault).await?;
-    let mut body = proof(api.server()).await?;
-    body["reason"] = json!(reason);
+    let code: String = Input::new()
+        .with_prompt("authenticator code")
+        .interact_text()?;
+    let body = json!({ "code": code.trim(), "reason": reason });
     let url = format!("{}/{}/reveal", secrets_url(&api, resource_group, &id), name);
     let reply = request_json(&api.client, Method::POST, &url, &api.token, Some(&body)).await?;
 
