@@ -16,6 +16,35 @@ pub struct RunOptions {
     incremental: bool,
 }
 
+#[derive(Args)]
+pub struct RestoreOptions {
+    #[arg(long, help = "Export target the export was written to")]
+    target: Option<String>,
+    #[arg(
+        long,
+        value_parser = ["config", "resource_group", "workload", "volume", "bucket"],
+        help = "Scope the export must contain, taken from the export list when omitted"
+    )]
+    scope: Option<String>,
+    #[arg(
+        long,
+        requires = "scope",
+        help = "Id of the resource the export must contain"
+    )]
+    scope_id: Option<String>,
+    #[arg(long, help = "Agent that receives a restored vm boot disk")]
+    agent: Option<String>,
+    #[arg(long, help = "Prompt for the passphrase instead of using the target's")]
+    prompt_passphrase: bool,
+    #[arg(
+        long,
+        help = "Accept an export that is unencrypted or predates signed manifests"
+    )]
+    allow_unverified: bool,
+    #[arg(long, help = "Skip the confirmation prompt")]
+    yes: bool,
+}
+
 #[derive(Subcommand)]
 pub enum ExportCommands {
     #[command(about = "Export the platform configuration without tenant data")]
@@ -53,14 +82,8 @@ pub enum ExportCommands {
     #[command(about = "Restore a configuration, volume, bucket, workload disk or resource group")]
     Restore {
         id: String,
-        #[arg(long, help = "Export target the export was written to")]
-        target: Option<String>,
-        #[arg(long, help = "Agent that receives a restored vm boot disk")]
-        agent: Option<String>,
-        #[arg(long, help = "Prompt for the passphrase instead of using the target's")]
-        prompt_passphrase: bool,
-        #[arg(long, help = "Skip the confirmation prompt")]
-        yes: bool,
+        #[command(flatten)]
+        options: RestoreOptions,
     },
     #[command(about = "Save one decrypted and verified artifact of an export to a file")]
     Download {
@@ -72,6 +95,11 @@ pub enum ExportCommands {
         target: Option<String>,
         #[arg(long, help = "Prompt for the passphrase instead of using the target's")]
         prompt_passphrase: bool,
+        #[arg(
+            long,
+            help = "Accept an export that is unencrypted or predates signed manifests"
+        )]
+        allow_unverified: bool,
     },
     #[command(subcommand, about = "Configure where exports are written")]
     Target(TargetCommands),
@@ -137,20 +165,25 @@ pub async fn run(cmd: ExportCommands) -> Result<(), Box<dyn std::error::Error>> 
         ExportCommands::Bucket { id, options } => jobs::create("bucket", Some(id), options).await,
         ExportCommands::List => jobs::list().await,
         ExportCommands::Get { id } => jobs::get(&id).await,
-        ExportCommands::Restore {
-            id,
-            target,
-            agent,
-            prompt_passphrase,
-            yes,
-        } => jobs::restore(&id, target, agent, prompt_passphrase, yes).await,
+        ExportCommands::Restore { id, options } => jobs::restore(&id, options).await,
         ExportCommands::Download {
             id,
             artifact,
             output,
             target,
             prompt_passphrase,
-        } => jobs::download(&id, &artifact, &output, target, prompt_passphrase).await,
+            allow_unverified,
+        } => {
+            jobs::download(
+                &id,
+                &artifact,
+                &output,
+                target,
+                prompt_passphrase,
+                allow_unverified,
+            )
+            .await
+        }
         ExportCommands::Target(cmd) => target::run(cmd).await,
     }
 }
