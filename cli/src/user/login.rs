@@ -1,4 +1,5 @@
 use dialoguer::{Input, Password};
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{load_config, save_config, Config};
@@ -8,7 +9,7 @@ use crate::display;
 struct LoginRequest {
     username: String,
     password: String,
-    two_factor_code: String,
+    two_factor_code: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -113,7 +114,7 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
         .json(&LoginRequest {
             username: username.clone(),
             password: password.clone(),
-            two_factor_code: String::new(),
+            two_factor_code: None,
         })
         .send()
         .await?;
@@ -122,13 +123,11 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
 
     let response = if !response.status().is_success() {
         let status = response.status();
-        let error_text = response.text().await?;
 
-        if error_text.contains("2FA")
-            || error_text.contains("two-factor")
-            || error_text.contains("two_factor")
-        {
-            let code: String = Input::new().with_prompt("2FA code").interact_text()?;
+        if status == StatusCode::FORBIDDEN {
+            let code: String = Input::new()
+                .with_prompt("2FA or recovery code")
+                .interact_text()?;
 
             let pb = display::spinner("authenticating with 2FA...");
             let resp = client
@@ -138,13 +137,14 @@ pub async fn login() -> Result<(), Box<dyn std::error::Error>> {
                 .json(&LoginRequest {
                     username: username.clone(),
                     password: password.clone(),
-                    two_factor_code: code,
+                    two_factor_code: Some(code),
                 })
                 .send()
                 .await?;
             pb.finish_and_clear();
             resp
         } else {
+            let error_text = response.text().await?;
             display::error(&format!("login failed: {} - {}", status, error_text));
             std::process::exit(1);
         }
